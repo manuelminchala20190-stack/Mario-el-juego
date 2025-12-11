@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Mario Boss - Trampas APA (Juego educativo)</title>
+<style>
+  :root{--bg1:#9ad3ff;--bg2:#ffe29a;--bg3:#d1ffd6;}
+  body{margin:0;font-family:Arial,Helvetica,sans-serif;display:flex;flex-direction:column;height:100vh;}
+  header{background:#222;color:#fff;padding:8px 12px;display:flex;align-items:center;justify-content:space-between;}
+  header h1{margin:0;font-size:18px}
+  #game-wrap{flex:1;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden;}
+  canvas{background:#9ad3ff;display:block;border:6px solid #333;border-radius:8px;}
+  footer{padding:8px 12px;background:#f4f4f4;font-size:13px;}
+  .hud{color:#fff;font-weight:bold}
+  .left,hud{display:flex;gap:12px;align-items:center}
+  /* Modal */
+  .modal{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);background:#fff;border-radius:8px;padding:16px;box-shadow:0 6px 30px rgba(0,0,0,.4);max-width:520px;width:90%;z-index:20;display:none;}
+  .modal h2{margin:0 0 8px 0}
+  .modal p{margin:6px 0 12px 0}
+  .answers{display:flex;flex-direction:column;gap:8px}
+  .answers button{padding:8px;border-radius:6px;border:1px solid #333;background:#eee;cursor:pointer}
+  .answers button:hover{background:#ddd}
+  .info{font-size:13px;color:#333;margin-top:8px}
+  .controls{font-size:13px;color:#fff}
+  /* Game over */
+  .overlay{position:absolute;inset:0;background:rgba(0,0,0,.6);z-index:15;display:none;align-items:center;justify-content:center;color:#fff;flex-direction:column}
+  .overlay button{margin-top:12px;padding:8px 12px;border:none;border-radius:6px;cursor:pointer}
+  /* Reference panel */
+  #refs{position:absolute;right:12px;top:60px;background:#fff;padding:8px;border-radius:8px;z-index:5;max-width:280px;box-shadow:0 4px 14px rgba(0,0,0,.2);font-size:13px}
+</style>
+</head>
+<body>
+<header>
+  <div style="display:flex;align-items:center;gap:12px">
+    <img src="" alt="" style="width:40px;height:40px;background:#fff;border-radius:6px;display:inline-block">
+    <div>
+      <h1>Mario Boss - Trampas APA</h1>
+      <div style="font-size:12px;color:#ddd">Juego educativo basado en Guía APA 7ª edición</div>
+    </div>
+  </div>
+  <div class="controls">
+    Vidas: <span id="lives">3</span> • Nivel: <span id="level">1</span> • Puntos: <span id="score">0</span>
+  </div>
+</header>
+
+<div id="game-wrap">
+  <canvas id="game" width="900" height="420"></canvas>
+
+  <div id="refs" title="Guía rápida APA (ejemplos en juego)">
+    <strong>Guía APA – puntos usados:</strong>
+    <ul>
+      <li>Portada: título, autor, afiliación (versión estudiante). :contentReference[oaicite:4]{index=4}</li>
+      <li>Citas: sistema Autor-Fecha, citas narrativas/parentéticas. :contentReference[oaicite:5]{index=5}</li>
+      <li>Referencias: orden alfabético, sangría francesa. :contentReference[oaicite:6]{index=6}</li>
+    </ul>
+    <div style="font-size:12px;margin-top:6px;color:#555">Las preguntas-trampa en el juego evalúan conceptos resumidos de la guía.</div>
+  </div>
+
+  <div class="modal" id="questionModal" role="dialog" aria-hidden="true">
+    <h2 id="qTitle">Pregunta</h2>
+    <p id="qText">¿Cuál es ...?</p>
+    <div class="answers" id="answers"></div>
+    <div class="info" id="modalInfo"></div>
+  </div>
+
+  <div class="overlay" id="overlay">
+    <h2 id="overlayText">¡Game Over!</h2>
+    <button onclick="restart()">Reiniciar</button>
+  </div>
+</div>
+
+<footer>
+  Usa flechas ← → y ↑ para saltar. Las preguntas del juego están tomadas de la Guía APA 7ª edición (subida por el usuario). Para publicar gratis: GitHub Pages (instrucciones debajo).
+</footer>
+
+<script>
+/* --- Juego sencillo con niveles, trampas y preguntas --- */
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+
+let width = canvas.width, height = canvas.height;
+let keys = {};
+document.addEventListener('keydown',e=>keys[e.key]=true);
+document.addEventListener('keyup',e=>keys[e.key]=false);
+
+/* Estado del juego */
+let lives = 3, level = 1, score = 0;
+const maxLevels = 3;
+
+document.getElementById('lives').textContent = lives;
+document.getElementById('level').textContent = level;
+document.getElementById('score').textContent = score;
+
+/* Jugador */
+const player = {x:50,y:300,w:28,h:36,vy:0,jumping:false,color:'#d43'};
+
+/* Plataformas por nivel */
+const levels = [
+  {bg:'--bg1', platforms: [{x:0,y:360,w:900,h:60}], enemies:[{x:420,y:320,dir:1}], traps:[{x:300,y:330,w:40,h:30,qid:0}] , decor:'castle'},
+  {bg:'--bg2', platforms: [{x:0,y:360,w:900,h:60},{x:200,y:260,w:140,h:14}], enemies:[{x:550,y:320,dir:-1},{x:300,y:240,dir:1}], traps:[{x:680,y:330,w:40,h:30,qid:1}] , decor:'desert'},
+  {bg:'--bg3', platforms: [{x:0,y:360,w:900,h:60},{x:120,y:300,w:120,h:14},{x:520,y:220,w:160,h:14}], enemies:[{x:240,y:280,dir:1},{x:660,y:200,dir:-1}], traps:[{x:460,y:200,w:40,h:30,qid:2}] , decor:'forest'}
+];
+
+/* Preguntas (basadas en la guía APA 7ª edición subida por el usuario) */
+/* Las preguntas están inspiradas por las secciones: portada, citas autor-fecha, referencias. */
+const questions = [
+  {q:"¿Qué elementos lleva típicamente la portada para estudiantes en APA 7ª edición?",
+   choices:["Título, autor, afiliación, curso/profesor y fecha","Sólo título y nombre del autor","Título y resumen únicamente","Título y número de páginas"],
+   answer:0,
+   explain:"La portada para estudiantes incluye título, nombre del autor, afiliación, nombre del curso, profesor y fecha. :contentReference[oaicite:7]{index=7}"
+  },
+  {q:"Según APA (autor-fecha), ¿cómo se cita dentro del texto una obra con tres o más autores?",
+   choices:["Se usa 'et al.' desde la primera cita","Se escriben todos los autores cada vez","Se usa sólo el primer autor sin 'et al.'","No se cita en el texto, sólo en referencias"],
+   answer:0,
+   explain:"En la 7ª edición se usa 'et al.' en todas las citas de un trabajo con tres o más autores cuando no hay ambigüedad. :contentReference[oaicite:8]{index=8}"
+  },
+  {q:"¿Cómo debe comenzar la lista de referencias en APA?",
+   choices:["En una nueva página con el título 'Referencias' centrado en negrita","En la misma página del final del texto sin título","Con 'Bibliografía' en cursiva","Sin sangría francesa en las entradas"],
+   answer:0,
+   explain:"La lista de referencias inicia en una nueva página titulada 'Referencias' (centrado y en negrita). Las entradas deben llevar sangría francesa. :contentReference[oaicite:9]{index=9}"
+  }
+];
+
+/* Enemigos simples */
+function drawEnemy(e){
+  ctx.fillStyle = '#333';
+  ctx.fillRect(e.x,e.y,34,30);
+}
+
+/* Trampas */
+function drawTrap(t){
+  ctx.fillStyle = '#8b0000';
+  ctx.fillRect(t.x,t.y,t.w,t.h);
+}
+
+/* Colisiones AABB */
+function coll(a,b){ return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y; }
+
+/* Modal preguntas */
+const qModal = document.getElementById('questionModal');
+const qTitle = document.getElementById('qTitle');
+const qText = document.getElementById('qText');
+const answersDiv = document.getElementById('answers');
+const modalInfo = document.getElementById('modalInfo');
+let currentTrap = null;
+let gamePaused = false;
+
+function showQuestion(qid, trapObj){
+  const q = questions[qid];
+  gamePaused = true;
+  currentTrap = trapObj;
+  qTitle.textContent = `Pregunta-trampa (APA)`;
+  qText.textContent = q.q;
+  answersDiv.innerHTML = '';
+  modalInfo.textContent = '';
+  q.choices.forEach((c,i)=>{
+    const btn = document.createElement('button');
+    btn.textContent = c;
+    btn.onclick = ()=>{ answerQuestion(qid,i) };
+    answersDiv.appendChild(btn);
+  });
+  qModal.style.display = 'block';
+}
+
+function answerQuestion(qid, choice){
+  const q = questions[qid];
+  if(choice === q.answer){
+    modalInfo.style.color = 'green';
+    modalInfo.textContent = 'Correcto: ' + q.explain;
+    score += 100;
+    // desactivar trampa
+    currentTrap.disabled = true;
+    updateHUD();
+    setTimeout(()=>{ closeModal(); },1400);
+  } else {
+    modalInfo.style.color = 'red';
+    modalInfo.textContent = 'Incorrecto: ' + q.explain;
+    loseLife();
+    setTimeout(()=>{ closeModal(); },1400);
+  }
+}
+
+function closeModal(){
+  qModal.style.display = 'none';
+  gamePaused = false;
+}
+
+/* HUD */
+function updateHUD(){
+  document.getElementById('lives').textContent = lives;
+  document.getElementById('level').textContent = level;
+  document.getElementById('score').textContent = score;
+}
+
+/* Perder vida */
+function loseLife(){
+  lives--;
+  updateHUD();
+  if(lives <= 0){
+    gameOver();
+  }
+}
+
+/* Game over overlay */
+const overlay = document.getElementById('overlay');
+function gameOver(){
+  overlay.style.display = 'flex';
+  document.getElementById('overlayText').textContent = '¡Game Over! Puntos: ' + score;
+  gamePaused = true;
+}
+
+function restart(){
+  lives = 3; level = 1; score = 0;
+  overlay.style.display = 'none';
+  player.x = 50; player.y = 300; player.vy = 0;
+  // reset traps
+  levels.forEach(l=>l.traps.forEach(t=>t.disabled=false));
+  updateHUD();
+  gamePaused = false;
+}
+
+/* Avanzar nivel */
+function nextLevel(){
+  if(level < maxLevels){
+    level++;
+    // position player to start
+    player.x = 50; player.y = 300; player.vy = 0;
+    updateHUD();
+  } else {
+    // Win
+    overlay.style.display = 'flex';
+    document.getElementById('overlayText').textContent = '¡Ganaste! Puntos: ' + score;
+    gamePaused = true;
+  }
+}
+
+/* Lógica principal */
+let enemyTimer = 0;
+function loop(){
+  if(!gamePaused){
+    // física básica
+    player.vy += 0.9; player.y += player.vy;
+    // suelo
+    const lvl = levels[level-1];
+    const ground = lvl.platforms[0];
+    if(player.y + player.h > ground.y){ player.y = ground.y - player.h; player.vy = 0; player.jumping = false; }
+    // controles
+    if((keys['ArrowLeft']||keys['a']) && player.x>0) player.x -= 4;
+    if((keys['ArrowRight']||keys['d']) && player.x + player.w < width) player.x += 4;
+    if((keys['ArrowUp']||keys['w']) && !player.jumping){ player.vy = -14; player.jumping = true; }
+    // enemies movement
+    lvl.enemies.forEach(e=>{
+      e.x += e.dir * 1.5;
+      if(e.x < 60) e.dir = 1;
+      if(e.x > width-100) e.dir = -1;
+      // collision enemy-player
+      let enemyBox = {x:e.x,y:e.y,w:34,h:30};
+      if(coll(player, enemyBox)){
+        // perder vida y retroceder
+        player.x = 50; player.y = 300; player.vy = 0;
+        loseLife();
+      }
+    });
+    // traps
+    lvl.traps.forEach(t=>{
+      if(t.disabled) return;
+      let trapBox = {x:t.x,y:t.y,w:t.w,h:t.h};
+      if(coll(player, {...player,w:player.w,h:player.h}, trapBox)){
+        // pausa y pregunta
+        showQuestion(t.qid, t);
+      }
+    });
+    // level completion: llegar al extremo derecho
+    if(player.x > width - 80){ score += 200; nextLevel(); }
+  }
+  render();
+  requestAnimationFrame(loop);
+}
+
+/* render */
+function render(){
+  // background según nivel
+  const lvl = levels[level-1];
+  const bg = getComputedStyle(document.documentElement).getPropertyValue(lvl.bg) || '#9ad3ff';
+  ctx.fillStyle = bg.trim();
+  ctx.fillRect(0,0,width,height);
+
+  // plataformas
+  ctx.fillStyle = '#7b5';
+  levels[level-1].platforms.forEach(p=>{
+    ctx.fillStyle = '#654';
+    ctx.fillRect(p.x,p.y,p.w,p.h);
+  });
+
+  // traps
+  levels[level-1].traps.forEach(t=>{
+    if(!t.disabled) drawTrap(t);
+  });
+
+  // enemies
+  levels[level-1].enemies.forEach(e=> drawEnemy(e) );
+
+  // player
+  ctx.fillStyle = player.color;
+  ctx.fillRect(player.x, player.y, player.w, player.h);
+
+  // HUD inside canvas (optional)
+  ctx.fillStyle = '#000';
+  ctx.font = '12px Arial';
+  ctx.fillText('Vidas: '+lives + '  Nivel: '+level + '  Puntos: '+score, 10,16);
+}
+
+/* start game */
+loop();
+
+/* Accessibility: allow clicking Esc to close question modal */
+document.addEventListener('keydown', e=>{
+  if(e.key === 'Escape' && qModal.style.display === 'block'){ closeModal(); }
+});
+
+/* Simple helper collision allowing passing different shapes */
+function coll(a,b,c){ // overloaded; simple AABB
+  if(arguments.length===2){ b = arguments[1]; }
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+</script>
+</body>
+</html>
